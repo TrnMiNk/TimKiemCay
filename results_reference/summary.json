@@ -1,0 +1,13 @@
+{
+  "hit1": 0.15789473684210525,
+  "hit5": 0.5789473684210527,
+  "precision5": 0.16842105263157894,
+  "recall5": 0.2192982456140351,
+  "ap5": 0.13538011695906432,
+  "ms": 29.82159473685897,
+  "queries": 19,
+  "gallery": 66,
+  "indexed": 85,
+  "species": 19,
+  "provenance": "Algorithm benchmark before switching database engine to SQL Server."
+}

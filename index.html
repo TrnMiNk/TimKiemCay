@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tìm ảnh cây tương đồng</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#21362c;background:#f2f4ed}
+*{box-sizing:border-box}
+body{max-width:1120px;margin:auto;padding:36px 24px 70px}
+h1{font-family:Georgia,serif;font-size:clamp(2rem,5vw,3.6rem);letter-spacing:-.035em;margin:8px 0 12px}
+h2{font-family:Georgia,serif;margin:0 0 14px;font-size:1.5rem}
+header{margin-bottom:24px} p{margin:8px 0;color:#44594d}
+section,details{background:#fff;border:1px solid #d8e0d4;border-radius:12px;padding:20px;margin:0 0 16px}
+form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+select{font:inherit;padding:7px;border:1px solid #8aa095;border-radius:6px;max-width:100%}
+input{max-width:100%} input::file-selector-button,button{font:inherit;border:1px solid #36734e;padding:8px 12px;border-radius:6px;margin-right:7px;background:white;color:#234d35;cursor:pointer}
+button{background:#26553d;color:white} button:disabled{opacity:.55;cursor:wait}
+figure{margin:0} figure img,.cards img{width:100%;background:#f1f3ee;aspect-ratio:1;object-fit:contain;border-radius:7px}
+#preview{max-width:175px;margin-top:15px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}
+article{min-width:0;border:1px solid #dfe5da;border-radius:9px;padding:8px}
+article h3{margin:8px 0 2px;font-size:1rem;overflow-wrap:anywhere}
+article span{font-variant-numeric:tabular-nums;font-size:.85rem;color:#3d5648;overflow-wrap:anywhere;display:block}
+summary{cursor:pointer;font-weight:600} pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}
+.scroll{overflow:auto} table{border-collapse:collapse;width:100%;min-width:510px;margin-top:12px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:6px;border-bottom:1px solid #dee6dc} th:first-child,td:first-child{text-align:left}
+#message{min-height:1.3em} [hidden]{display:none!important}
+</style>
+<header>
+<h1>Tìm ảnh cây tương đồng</h1>
+<p id="inventory" aria-live="polite">Đang đọc cơ sở dữ liệu…</p>
+</header>
+<section>
+<h2>Ảnh truy vấn</h2>
+<form id="form">
+<input id="file" type="file" accept="image/png,image/jpeg" required aria-label="Chọn ảnh PNG hoặc JPEG">
+<label for="family">Họ cây
+<select id="family">
+<option value="auto" selected>Tự tìm họ từ ảnh</option>
+<option value="all">Tất cả họ</option>
+</select>
+</label>
+<button id="submit">Tìm 5 ảnh tương đồng</button>
+</form>
+<p id="message" role="status">Chọn ảnh cây rồi bấm tìm. Hệ thống sẽ ước lượng họ từ ảnh.</p>
+<figure id="preview" hidden><img id="query" alt="Ảnh truy vấn sau khi tách nền"></figure>
+</section>
+<section id="results" hidden>
+<h2 id="result-title">Ảnh tương đồng nhất</h2>
+<div class="cards" id="cards"></div>
+</section>
+<details id="explanation" hidden>
+<summary>Đặc trưng truy vấn và điểm từng nhóm</summary>
+<div class="scroll">
+<table>
+<thead><tr><th>Ảnh</th><th>Hình dạng</th><th>Kết cấu</th><th>Màu sắc</th><th>SIFT</th><th>Điểm tổng</th></tr></thead>
+<tbody id="scores"></tbody>
+</table>
+</div>
+<pre id="features"></pre>
+</details>
+<script>
+const $ = id => document.getElementById(id);
+const numeric = x => Number(x).toFixed(4);
+fetch('/status').then(r => r.json()).then(x => {
+  $('inventory').textContent = x.images + ' ảnh đã lập chỉ mục · ' + x.species + ' nhãn loài';
+  for (const family of x.families)
+    $('family').add(new Option(family.name + ' (' + family.images + ' ảnh)', 'family:' + family.name));
+}).catch(() => { $('inventory').textContent = 'Chưa đọc được cơ sở dữ liệu.'; });
+$('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  for (const name of ['preview','results','explanation']) $(name).hidden = true;
+  $('submit').disabled = true;
+  $('message').textContent = 'Đang trích đặc trưng và tính độ tương đồng…';
+  try {
+    const mode = $('family').value;
+    const params = new URLSearchParams();
+    if (mode === 'auto') params.set('mode', 'auto');
+    else if (mode.startsWith('family:')) params.set('family', mode.slice(7));
+    const url = '/search' + (params.size ? '?' + params : '');
+    const response = await fetch(url, {method:'POST', body:$('file').files[0]});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    $('query').src = 'data:image/png;base64,' + result.query;
+    const automatic = result.family_mode === 'auto';
+    $('result-title').textContent = result.hits.length + ' ảnh tương đồng'
+      + (result.family ? ' · ' + (automatic ? 'Họ dự đoán ' : '') + result.family : '');
+    $('cards').replaceChildren();
+    $('scores').replaceChildren();
+    result.hits.forEach((hit, order) => {
+      const card = document.createElement('article');
+      const img = new Image();
+      img.src = '/image/' + hit.id;
+      img.alt = hit.species;
+      const title = document.createElement('h3');
+      title.textContent = (order + 1) + '. ' + hit.species;
+      const score = document.createElement('span');
+      score.textContent = 'Điểm ' + numeric(hit.score);
+      const path = document.createElement('span');
+      path.textContent = hit.path.split('/').at(-1);
+      const familyLabel = document.createElement('span');
+      familyLabel.textContent = hit.family ? 'Họ ' + hit.family : 'Chưa gắn nhãn họ';
+      card.append(img, title, familyLabel, score, path);
+      $('cards').append(card);
+      const row = $('scores').insertRow();
+      for (const value of [hit.path, ...['shape','texture','color','local','score'].map(k => numeric(hit[k]))])
+        row.insertCell().textContent = value;
+    });
+    const f = result.features;
+    const vector = values => values.map(numeric).join(' · ');
+    const bins = pairs => pairs.map(([bin, p]) => bin + ' → ' + numeric(p)).join(' · ');
+    $('features').textContent = [
+      'Hình dạng [AR, Rc, C]  ' + vector([f.aspect, f.crown, f.circularity]),
+      'RGB trung bình  ' + vector(f.rgb),
+      'Tỷ lệ xanh, bão hòa, độ sáng  ' + vector([f.green, f.saturation, f.brightness]),
+      'GLCM [Contrast, Homogeneity, Energy, Correlation]  ' + vector(f.glcm),
+      '5 ô LBP lớn nhất  ' + bins(f.lbp_top_bins),
+      '5 ô HSV lớn nhất  ' + bins(f.hsv_top_bins),
+      'Số mô tả SIFT  ' + f.sift_count,
+      'Điểm tổng = 0.40 × Hình dạng + 0.20 × Kết cấu + 0.30 × Màu sắc + 0.10 × SIFT'
+    ].join('\n');
+    let message = result.hits.length
+      ? 'Đã xét ' + result.candidate_count + ' ảnh. Thời gian xử lý: ' + Math.round(result.ms) + ' ms.'
+      : 'Không còn ảnh phù hợp trong phạm vi đã chọn sau khi loại ảnh trùng truy vấn.';
+    if (automatic && result.family) {
+      const alternatives = result.family_suggestions.slice(1);
+      if (alternatives.length) message += ' Họ có thể cân nhắc: ' + alternatives.join(', ') + '.';
+      message += ' Đây là ước lượng theo độ giống hình ảnh.';
+    } else if (automatic) {
+      message += ' Thiếu ảnh tham chiếu có nhãn họ để dự đoán. Đang hiển thị kết quả tìm toàn bộ ảnh.';
+    }
+    $('message').textContent = message;
+    for (const name of ['preview','results','explanation']) $(name).hidden = false;
+  } catch (error) {
+    $('message').textContent = error.message || 'Không xử lý được ảnh.';
+  } finally {
+    $('submit').disabled = false;
+  }
+});
+</script>
+</html>
